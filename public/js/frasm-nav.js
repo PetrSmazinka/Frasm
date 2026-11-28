@@ -13,6 +13,9 @@
  *                                 from the response (URL/history unchanged unless data-frasm-history="true")
  *   data-frasm-permanent + id     element kept (not re-rendered) across navigations, e.g. a player
  *   data-frasm-track              on <script>/<link> in <head>: a changed URL forces a full reload (new deploy)
+ *   data-frasm-scroll="top|keep"  on a link/form (or ancestor): where the page is scrolled after the visit. By default a link or a GET form that stays
+ *                                 on the same page (only the query changes: another month, a filter, a tab) keeps the position, anything else
+ *                                 starts at the top; "top" makes it start at the top (links of a .pagination do so by themselves), "keep" keeps it
  *   data-frasm-prefetch="false"   disable hover prefetch for a link
  *   data-frasm-eval="false"       on a <script> in a swapped body: do not execute it
  *   <meta name="frasm-prefetch" content="off">        disable hover prefetch globally
@@ -378,7 +381,7 @@
      *
      * @param {string|URL} input Target URL.
      * @param {{action?: 'push'|'replace'|'restore', method?: string, body?: BodyInit|null,
-     *          target?: string|null, history?: boolean, scroll?: {x: number, y: number}|null}} options
+     *          target?: string|null, history?: boolean, scroll?: {x: number, y: number}|null, scrollMode?: 'top'|'keep'}} options
      */
     async function visit(input, options = {}) {
         const url = new URL(input, location.href);
@@ -479,7 +482,10 @@
             renderedPageKey = pageKey(location);
 
             const samePage = method !== 'GET' && !url.hash && finalUrl.href.split('#')[0] === origin.page;
-            applyScroll(finalUrl, action === 'restore' ? options.scroll : (samePage && !finalUrl.hash ? { x: origin.x, y: origin.y } : null));
+            // A visit to the same page with another query (a month, a filter, a tab) keeps the position unless the link says "top"
+            const samePath = method === 'GET' && action === 'push' && !url.hash && finalUrl.pathname === new URL(origin.page).pathname;
+            const keep = options.scrollMode === 'keep' || (options.scrollMode !== 'top' && samePath);
+            applyScroll(finalUrl, action === 'restore' ? options.scroll : ((samePage || keep) && !finalUrl.hash ? { x: origin.x, y: origin.y } : null));
             const autofocus = document.body.querySelector('[autofocus]');
             if (autofocus) {
                 autofocus.focus();
@@ -504,6 +510,20 @@
     }
 
     /**
+     * @brief Where a visit started by a link or a form is scrolled to: 'top', 'keep', or undefined (the default: keep on the same page).
+     *        The links of a pagination start at the top: another page of a list is read from its beginning.
+     */
+    function scrollMode(element, submitter = null) {
+        const mark = submitter?.closest?.('[data-frasm-scroll]') || element.closest('[data-frasm-scroll]');
+        const value = mark?.getAttribute('data-frasm-scroll');
+        if (value === 'top' || value === 'keep') {
+            return value;
+        }
+
+        return element.closest('.pagination') || element.getAttribute('rel') === 'next' || element.getAttribute('rel') === 'prev' ? 'top' : undefined;
+    }
+
+    /**
      * @brief Submits a form through Frasm navigation.
      */
     async function submitForm(form, submitter) {
@@ -525,7 +545,7 @@
         if (method === 'GET') {
             const query = new URLSearchParams(Array.from(data, ([key, value]) => [key, typeof value === 'string' ? value : value.name]));
             action.search = query.toString();
-            await visit(action, { target, history: keepHistory });
+            await visit(action, { target, history: keepHistory, scrollMode: scrollMode(form, submitter) });
             return;
         }
 
@@ -604,6 +624,7 @@
         visit(link.href, {
             target: link.getAttribute('data-frasm-target'),
             history: link.getAttribute('data-frasm-history') === 'true',
+            scrollMode: scrollMode(link),
         });
     });
 
